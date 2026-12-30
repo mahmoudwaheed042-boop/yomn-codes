@@ -7,6 +7,9 @@
   const KEY = "yomn.key";
   const CLIENTS = "yomn.clients";
   const UNSAVED = "yomn.unsaved";
+  const SEALED = "yomn.sealed"; // the key locked with its password, for backups
+  const PUBLIC = "yomn.public";
+  const SENT = "yomn.publicSent";
 
   let signingKey = null;
   let clients = [];
@@ -147,7 +150,8 @@
 
   // ── Backup ─────────────────────────────────────────────────────────────
   async function exportBackup() {
-    const text = JSON.stringify({ app: "yomn-codes", date: Core.today(), clients }, null, 2);
+    // The key goes in only locked with its password.
+    const text = JSON.stringify({ app: "yomn-codes", date: Core.today(), key: localStorage.getItem(SEALED), publicKey: localStorage.getItem(PUBLIC), clients }, null, 2);
     const file = new File([text], `yomn-backup-${Core.today()}.json`, { type: "application/json" });
     if (navigator.canShare?.({ files: [file] })) {
       try {
@@ -166,29 +170,42 @@
     render();
   }
 
-  async function restoreBackup(file) {
+  async function readBackup(file) {
     const backup = JSON.parse(await file.text());
     if (backup.app !== "yomn-codes" || !Array.isArray(backup.clients)) throw new Error("ده مش ملف نسخة احتياطية");
-    const restored = backup.clients.map((c) => ({ id: String(c.id), ...Core.cleanClient(c), history: Array.isArray(c.history) ? c.history : [] }));
-    if (!confirm(`هيتحط ${restored.length} عميل بدل اللي موجود دلوقتي. تكمل؟`)) return;
-    clients = restored;
+    const list = backup.clients.map((c) => ({ id: String(c.id), ...Core.cleanClient(c), history: Array.isArray(c.history) ? c.history : [] }));
+    return { ...backup, clients: list };
+  }
+
+  async function restoreClients(file) {
+    const backup = await readBackup(file);
+    if (!confirm(`هيتحط ${backup.clients.length} عميل بدل اللي موجود دلوقتي. تكمل؟`)) return;
+    clients = backup.clients;
     save();
     render();
+  }
+
+  async function keepKey(pkcs8, sealed, publicKey) {
+    signingKey = await Core.importKey(pkcs8);
+    localStorage.setItem(KEY, Core.toBase64(pkcs8));
+    localStorage.setItem(SEALED, sealed);
+    localStorage.setItem(PUBLIC, publicKey);
+    navigator.storage?.persist?.();
   }
 
   function backupCard() {
     const error = el("div", { class: "error" });
     return el("details", { class: "card" },
       el("summary", {}, "النسخة الاحتياطية"),
-      el("p", { class: "muted" }, "فيها العملاء والسجل بس. احفظها في «الملفات» أو ابعتها لنفسك."),
+      el("p", { class: "muted" }, "فيها العملاء والسجل والمفتاح (مقفول بكلمة السر). احفظها في «الملفات» أو ابعتها لنفسك."),
       el("div", { class: "row" }, el("button", { class: "main", onclick: run(exportBackup, error) }, "خد نسخة دلوقتي")),
       el("p", { class: "muted" }, "استرجاع من ملف:"),
-      el("input", { type: "file", accept: ".json,application/json", onchange: run((e) => restoreBackup(e.target.files[0]), error) }),
+      el("input", { type: "file", accept: ".json,application/json", onchange: run((e) => restoreClients(e.target.files[0]), error) }),
       error,
       el("div", { class: "row", style: "margin-top:14px" },
         el("button", { class: "danger", onclick: () => {
-          if (!confirm("يتمسح المفتاح من الموبايل ده؟ هتحتاج تنقله من اللاب تاني عشان تطلع أكواد.")) return;
-          localStorage.removeItem(KEY);
+          if (!confirm("يتمسح المفتاح من الموبايل ده؟ من غير ملف النسخة الاحتياطية وكلمة السر مش هيرجع.")) return;
+          [KEY, SEALED, PUBLIC, SENT].forEach((name) => localStorage.removeItem(name));
           signingKey = null;
           render();
         } }, "امسح المفتاح من الموبايل")));
@@ -205,27 +222,72 @@
       el("button", { onclick: () => { inBrowser = true; render(); } }, "كمّل من هنا"));
   }
 
-  function keyForm() {
-    const error = el("div", { class: "error" });
-    const sealed = el("textarea", { class: "code", placeholder: "الصق نص المفتاح هنا" });
-    const password = el("input", { type: "password", placeholder: "كلمة السر اللي كتبتها على اللاب", autocomplete: "off" });
-    const button = el("button", { class: "main" }, "تفعيل البرنامج");
-    return el("form", {
+  // Two ways in: a new key the first time, or the backup file on a new phone.
+  function startScreen() {
+    const password = () => el("input", { type: "password", placeholder: "كلمة السر", autocomplete: "new-password" });
+    const busy = (button, action) => async (event) => {
+      button.disabled = true;
+      try {
+        await action(event);
+      } finally {
+        button.disabled = false;
+      }
+    };
+
+    const createError = el("div", { class: "error" });
+    const one = password();
+    const two = password();
+    two.placeholder = "كلمة السر تاني";
+    const createButton = el("button", { class: "main" }, "اعمل المفتاح");
+    const create = el("form", {
       class: "card",
-      onsubmit: run(async () => {
-        error.textContent = "";
-        button.disabled = true;
-        try {
-          const pkcs8 = await Core.openKey(sealed.value, password.value);
-          signingKey = await Core.importKey(pkcs8);
-          localStorage.setItem(KEY, Core.toBase64(pkcs8));
-          navigator.storage?.persist?.();
+      onsubmit: run(busy(createButton, async () => {
+        createError.textContent = "";
+        if (one.value !== two.value) throw new Error("الكلمتين مش زي بعض");
+        const made = await Core.generateKey();
+        const sealed = await Core.sealKey(made.pkcs8, one.value);
+        await keepKey(made.pkcs8, sealed, made.publicKey);
+        localStorage.setItem(UNSAVED, "1");
+        render();
+      }), createError),
+    }, el("strong", {}, "أول مرة: اعمل المفتاح بتاعك"),
+      el("p", { class: "muted" }, "اختار كلمة سر (8 على الأقل) واكتبها في مكان أمين. هتحتاجها لو غيرت الموبايل."),
+      one, two, createError, createButton);
+
+    const restoreError = el("div", { class: "error" });
+    const file = el("input", { type: "file", accept: ".json,application/json" });
+    const old = password();
+    old.autocomplete = "current-password";
+    const restoreButton = el("button", {}, "استرجاع");
+    const restore = el("details", { class: "card" },
+      el("summary", {}, "عندي نسخة احتياطية (موبايل جديد)"),
+      el("form", {
+        style: "margin-top:10px",
+        onsubmit: run(busy(restoreButton, async () => {
+          restoreError.textContent = "";
+          if (!file.files[0]) throw new Error("اختار ملف النسخة");
+          const backup = await readBackup(file.files[0]);
+          const pkcs8 = await Core.openKey(backup.key, old.value);
+          await keepKey(pkcs8, backup.key, backup.publicKey);
+          clients = backup.clients;
+          localStorage.setItem(CLIENTS, JSON.stringify(clients));
+          localStorage.setItem(SENT, "1");
           render();
-        } finally {
-          button.disabled = false;
-        }
-      }, error),
-    }, el("p", {}, "المفتاح بتطلعه من اللاب: افتح «مفتاح يُمن للموبايل» من سطح المكتب، وابعت النص لنفسك على واتساب، وانسخه هنا."), sealed, password, error, button);
+        }), restoreError),
+      }, file, old, restoreError, restoreButton));
+
+    return [create, restore];
+  }
+
+  function publicKeyCard() {
+    const sent = localStorage.getItem(SENT);
+    return el("details", { class: "card", open: !sent },
+      el("summary", {}, "المفتاح العام (لقفل نسخ العملاء)"),
+      el("p", { class: "muted" }, "ده مش سر. انسخه وابعته للي بيجهز نسخة العميل."),
+      el("textarea", { class: "code", readonly: true, style: "height:60px" }, localStorage.getItem(PUBLIC) || ""),
+      el("div", { class: "row" },
+        el("button", { class: "main", onclick: () => copy(localStorage.getItem(PUBLIC)) }, "نسخ"),
+        !sent && el("button", { onclick: () => { localStorage.setItem(SENT, "1"); render(); } }, "خلاص بعته")));
   }
 
   function mainScreen() {
@@ -233,11 +295,13 @@
     const fill = () => list.replaceChildren(...clients.filter((c) => c.name.includes(search) || c.installationId.includes(search.toUpperCase())).map(clientCard));
     fill();
     return [
-      clients.length > 0 && localStorage.getItem(UNSAVED) && el("div", { class: "notice" }, "فيه تغييرات لسه ماخدتش منها نسخة احتياطية."),
+      localStorage.getItem(UNSAVED) && el("div", { class: "notice" }, "فيه تغييرات لسه ماخدتش منها نسخة احتياطية."),
       clients.length > 1 && el("input", { type: "search", placeholder: "دوّر على عميل", value: search, oninput: (e) => { search = e.target.value; fill(); } }),
+      !localStorage.getItem(SENT) && publicKeyCard(),
       list,
       el("details", { class: "card", open: clients.length === 0 }, el("summary", {}, "+ عميل جديد"), el("div", { style: "margin-top:10px" }, clientForm(null))),
       backupCard(),
+      localStorage.getItem(SENT) && publicKeyCard(),
     ].filter(Boolean);
   }
 
@@ -246,7 +310,7 @@
     const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
     // On an iPhone the icon keeps its own storage, apart from Safari's.
     if (apple && !installed && !inBrowser && !signingKey) return app.replaceChildren(installHint());
-    if (!signingKey) return app.replaceChildren(keyForm());
+    if (!signingKey) return app.replaceChildren(...startScreen());
     app.replaceChildren(...mainScreen());
   }
 

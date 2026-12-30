@@ -1,6 +1,5 @@
 // The logic of «أكواد يُمن»: signing codes, the clients' dates and the locked
-// copy of the key. Used by the phone app (app.js), the laptop's key export and
-// the program's tests. There is no key or client data in these files.
+// copy of the key. Used by the phone app (app.js) and the program's tests. There is no key or client data in these files.
 (function () {
   "use strict";
   const PREFIX = "YOMN1";
@@ -14,6 +13,16 @@
 
   // The private key, in PKCS#8 form.
   const importKey = (pkcs8) => crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, ["sign"]);
+
+  // Made once, on the seller's phone. The public half is what a client's copy
+  // checks codes with; it is not a secret.
+  async function generateKey() {
+    const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    return {
+      pkcs8: new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey)),
+      publicKey: toBase64(await crypto.subtle.exportKey("spki", pair.publicKey)),
+    };
+  }
 
   async function signCode(key, payload) {
     const body = `${PREFIX}.${toBase64Url(encoder.encode(JSON.stringify(payload)))}`;
@@ -37,7 +46,7 @@
 
   async function openKey(sealed, password) {
     const [prefix, salt, iv, data] = String(sealed).replace(/\s+/g, "").split(".");
-    if (prefix !== KEY_PREFIX || !data) throw new Error("ده مش نص المفتاح. انسخه كله زي ما طلع من اللاب.");
+    if (prefix !== KEY_PREFIX || !data) throw new Error("النسخة دي مافيهاش المفتاح");
     try {
       const key = await passwordKey(password, fromBase64(salt), "decrypt");
       return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(iv) }, key, fromBase64(data)));
@@ -86,7 +95,7 @@
     return entry;
   }
 
-  const Core = { fromBase64, toBase64, importKey, signCode, sealKey, openKey, today, addPeriod, cleanClient, paidUntil, issue };
+  const Core = { fromBase64, toBase64, generateKey, importKey, signCode, sealKey, openKey, today, addPeriod, cleanClient, paidUntil, issue };
   if (typeof module === "object" && module.exports) module.exports = Core;
   else globalThis.YomnCore = Core;
 })();
