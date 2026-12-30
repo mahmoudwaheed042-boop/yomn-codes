@@ -1,0 +1,11 @@
+{
+  "name": "أكواد يُمن",
+  "short_name": "أكواد يُمن",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#f4f6f9",
+  "theme_color": "#f4f6f9",
+  "icons": [{ "src": "icon.png", "sizes": "192x192", "type": "image/png" }]
+}
