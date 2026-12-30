@@ -16,7 +16,6 @@
   let search = "";
   let made = null; // the code just issued: { clientId, code, expires }
   let editing = null;
-  let inBrowser = false;
 
   // Every piece of text goes in as text, never as markup.
   function el(tag, attrs, ...children) {
@@ -219,7 +218,7 @@
         el("li", {}, "دوس زرار المشاركة في سفاري (المربع اللي فيه سهم)."),
         el("li", {}, "اختار Add to Home Screen (إضافة إلى الشاشة الرئيسية)."),
         el("li", {}, "اقفل سفاري وافتح «أكواد يُمن» من الأيقونة.")),
-      el("button", { onclick: () => { inBrowser = true; render(); } }, "كمّل من هنا"));
+      el("p", { class: "muted" }, "البرنامج على الآيفون بيشتغل من الأيقونة بس، عشان المفتاح يفضل في مكان واحد. لو إنت فاتحه من واتساب أو تطبيق تاني، افتح اللينك في سفاري."));
   }
 
   // Two ways in: a new key the first time, or the backup file on a new phone.
@@ -251,6 +250,7 @@
         render();
       }), createError),
     }, el("strong", {}, "أول مرة: اعمل المفتاح بتاعك"),
+      el("p", { class: "notice" }, "لو عملت مفتاح قبل كده (هنا أو على جهاز تاني) متعملش جديد. استرجع من النسخة الاحتياطية تحت."),
       el("p", { class: "muted" }, "اختار كلمة سر (8 على الأقل) واكتبها في مكان أمين. هتحتاجها لو غيرت الموبايل."),
       one, two, createError, createButton);
 
@@ -309,7 +309,7 @@
     const apple = /iPhone|iPad/.test(navigator.userAgent);
     const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
     // On an iPhone the icon keeps its own storage, apart from Safari's.
-    if (apple && !installed && !inBrowser && !signingKey) return app.replaceChildren(installHint());
+    if (apple && !installed && !signingKey) return app.replaceChildren(installHint());
     if (!signingKey) return app.replaceChildren(...startScreen());
     app.replaceChildren(...mainScreen());
   }
